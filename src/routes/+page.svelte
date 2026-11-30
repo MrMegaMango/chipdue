@@ -1328,7 +1328,10 @@
 			workspaceAccounts = payload.workspace.data.accounts;
 			workspaceBonuses = payload.workspace.data.bonuses;
 			workspaceBonusTracking = {};
-			if (currentSection === 'overview' && workspaceBonuses.length > 0) {
+			if (
+				(currentSection === 'overview' && workspaceBonuses.length > 0) ||
+				(currentSection === 'cards' && activeWorkspaceBonuses.some((bonus) => bonus.cardId))
+			) {
 				void refreshWorkspaceBonusTracking();
 			}
 		}
@@ -1459,15 +1462,6 @@
 		return Math.min(100, Math.round((spending.spentCents / spending.capCents) * 100));
 	}
 
-	function bonusesForCard(cardId: string): WorkspaceBonus[] {
-		return workspaceBonuses.filter(
-			(bonus) =>
-				!bonus.trackingOnly &&
-				bonus.cardId === cardId &&
-				!['closed', 'abandoned'].includes(bonus.status)
-		);
-	}
-
 	function bonusSpendPercent(spentCents: number, targetCents: number): number {
 		return targetCents > 0 ? Math.min(100, Math.round((spentCents / targetCents) * 100)) : 0;
 	}
@@ -1476,7 +1470,6 @@
 		if (status === 'active') return 'In progress';
 		if (status === 'qualified') return 'Qualified';
 		if (status === 'pending') return 'Payout pending';
-		if (status === 'paid') return 'Paid';
 		return status === 'planned' ? 'Planned' : status;
 	}
 
@@ -3265,7 +3258,9 @@
 								card.dueDate,
 								daysUntil(card.dueDate)
 							)}
-							{@const linkedBonuses = bonusesForCard(card.id)}
+							{@const linkedBonuses = activeWorkspaceBonuses.filter(
+								(bonus) => bonus.cardId === card.id
+							)}
 							<div class="card-stack">
 								<article class:overdue={status.tone === 'danger'} class="credit-card">
 									<header class="card-header">
