@@ -4,7 +4,7 @@ export type CardRewardCalculation = 'static' | 'venmo_spend_ranked';
 
 export interface AutomaticCardRewardProfile {
 	id: string;
-	issuer: 'American Express' | 'Chase' | 'U.S. Bank' | 'Venmo';
+	issuer: 'American Express' | 'Capital One' | 'Chase' | 'U.S. Bank' | 'Venmo';
 	cardName: string;
 	programName: string;
 	rewardType: CardRewardType | null;
@@ -36,6 +36,27 @@ const US_BANK_INSTITUTION = /\bu\.?\s*s\.?\s*bank\b/i;
 // for completeness but deliberately have no Plaid category match. Transaction estimates then
 // stay at the dependable base rate instead of promising a bonus ChipDue cannot verify.
 const PROFILE_MATCHERS: ProfileMatcher[] = [
+	{
+		product: /\bquick\s*silver\b/i,
+		institution: /^\s*$|\bcapital\s*one\b/i,
+		profile: {
+			id: 'capital-one-quicksilver',
+			issuer: 'Capital One',
+			cardName: 'Capital One Quicksilver',
+			programName: 'Capital One Cash Back',
+			rewardType: 'cash_back',
+			baseRate: 1.5,
+			calculation: 'static',
+			categories: [
+				{
+					name: 'Capital One Travel hotels, vacation rentals & rental cars',
+					multiplier: 5,
+					matchCategory: null
+				},
+				{ name: 'Eligible Capital One Entertainment purchases', multiplier: 5, matchCategory: null }
+			]
+		}
+	},
 	{
 		product: /\bsapphire\s+preferred\b/i,
 		institution: /\b(chase|jpmorgan)\b/i,

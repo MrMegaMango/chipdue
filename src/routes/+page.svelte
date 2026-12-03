@@ -228,6 +228,11 @@
 		return `${formatted}${type === 'cash_back' ? '%' : 'x'}`;
 	}
 
+	export function formatBaseRewardRate(rate: number, type: CardRewardType | null): string {
+		const formatted = formatRewardRate(rate, type);
+		return type === 'cash_back' ? `${formatted} cash back` : formatted;
+	}
+
 	export function formatRewardEstimate(estimate: CardTransactionRewardEstimate): string {
 		if (estimate.type === 'cash_back') {
 			return `Est. ${new Intl.NumberFormat('en-US', {
@@ -830,6 +835,9 @@
 		}
 		if (/\b(chase|jpmorgan)\b/i.test(identity)) {
 			return AUTOMATIC_CARD_REWARD_PROFILES.filter((profile) => profile.issuer === 'Chase');
+		}
+		if (/\bcapital\s*one\b/i.test(identity)) {
+			return AUTOMATIC_CARD_REWARD_PROFILES.filter((profile) => profile.issuer === 'Capital One');
 		}
 		if (/\bu\.?\s*s\.?\s*bank\b/i.test(identity)) {
 			return AUTOMATIC_CARD_REWARD_PROFILES.filter((profile) => profile.issuer === 'U.S. Bank');
@@ -3441,7 +3449,8 @@
 												{#if card.rewardBaseRate !== null}
 													<div class="reward-base">
 														<span>Base</span>
-														<strong>{formatRewardRate(card.rewardBaseRate, card.rewardType)}</strong
+														<strong
+															>{formatBaseRewardRate(card.rewardBaseRate, card.rewardType)}</strong
 														>
 													</div>
 												{/if}
@@ -4429,7 +4438,10 @@
 											: 'Base multiplier'}</span
 									>
 									<strong
-										>{formatRewardRate(rewardsCard.rewardBaseRate, rewardsCard.rewardType)}</strong
+										>{formatBaseRewardRate(
+											rewardsCard.rewardBaseRate,
+											rewardsCard.rewardType
+										)}</strong
 									>
 								</div>
 							</section>

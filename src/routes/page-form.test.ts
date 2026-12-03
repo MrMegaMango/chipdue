@@ -8,6 +8,7 @@ import {
 	canShowGoogleBootstrap,
 	canShowPasswordLogin,
 	GOOGLE_BOOTSTRAP_CONTINUE_TO,
+	formatBaseRewardRate,
 	formatRewardEstimate,
 	formatRewardRate,
 	googleCalendarEventUrl,
@@ -293,6 +294,8 @@ describe('card activity preview', () => {
 		expect(inputToRewardRate(101)).toBeNull();
 		expect(formatRewardRate(3, 'points')).toBe('3x');
 		expect(formatRewardRate(2.5, 'cash_back')).toBe('2.5%');
+		expect(formatBaseRewardRate(1.5, 'cash_back')).toBe('1.5% cash back');
+		expect(formatBaseRewardRate(3, 'points')).toBe('3x');
 		expect(
 			formatRewardEstimate({
 				type: 'points',

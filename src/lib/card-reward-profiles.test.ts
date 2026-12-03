@@ -5,6 +5,33 @@ import {
 } from './card-reward-profiles';
 
 describe('automatic card reward profiles', () => {
+	it.each([
+		{ institutionName: 'Capital One', accountName: 'Credit Card', officialName: 'QUICKSILVER®' },
+		{
+			institutionName: 'Capital One Bank',
+			accountName: 'Quicksilver Mastercard',
+			officialName: null
+		},
+		{ institutionName: null, accountName: 'Capital One Quicksilver', officialName: null }
+	])('recognizes Quicksilver and reserves its higher rates for portal purchases', (identity) => {
+		expect(matchAutomaticCardRewardProfile(identity)).toMatchObject({
+			id: 'capital-one-quicksilver',
+			rewardType: 'cash_back',
+			baseRate: 1.5,
+			categories: [
+				{ multiplier: 5, matchCategory: null },
+				{ multiplier: 5, matchCategory: null }
+			]
+		});
+	});
+
+	it.each([
+		{ institutionName: 'Capital One', accountName: 'Credit Card', officialName: null },
+		{ institutionName: 'Example Bank', accountName: 'Quicksilver', officialName: null }
+	])('requires a Quicksilver name and a compatible issuer', (identity) => {
+		expect(matchAutomaticCardRewardProfile(identity)).toBeNull();
+	});
+
 	it('matches a Chase card from Plaid official_name even when the account name is generic', () => {
 		expect(
 			matchAutomaticCardRewardProfile({
