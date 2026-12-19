@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { asset, resolve } from '$app/paths';
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { setOfferOption } from './offer-query';
+	import { cardCashValue, rateLabel, sortCardRows } from '#lib/offer-rate.ts';
 	import { formatBonusChurnDate, getBonusChurnToday } from '#lib/bonus-churn.ts';
 	import { fallbackCatalog, historicalSource, withHistory } from '#lib/offer-history.ts';
 	import {
@@ -69,12 +72,16 @@
 		{ id: 'excluded', label: 'Matched & hidden', rows: hidden }
 	] as const);
 	const keywords = $derived(searchText(query).split(' ').filter(Boolean));
+	const sort = $derived(page.url.searchParams.get('sort'));
 	const results = $derived(
-		(filters.find((item) => item.id === filter)?.rows ?? []).filter(({ offer }) => {
-			if (free && offer.annualFee !== 0) return false;
-			if (kind !== 'all' && offer.business !== (kind === 'business')) return false;
-			return matchesOfferSearch(offer, keywords);
-		})
+		sortCardRows(
+			(filters.find((item) => item.id === filter)?.rows ?? []).filter(({ offer }) => {
+				if (free && offer.annualFee !== 0) return false;
+				if (kind !== 'all' && offer.business !== (kind === 'business')) return false;
+				return matchesOfferSearch(offer, keywords);
+			}),
+			sort
+		)
 	);
 	const logos: Record<string, string> = {
 		AMERICAN_EXPRESS: asset('brands/american-express.svg'),
@@ -249,6 +256,18 @@
 			<option value="personal">Personal</option>
 			<option value="business">Business</option>
 		</select>
+		<select
+			aria-label="Sort card offers"
+			value={sort === 'highest' || sort === 'lowest' ? sort : ''}
+			onchange={(event) => {
+				limit = 20;
+				void setOfferOption('sort', event.currentTarget.value);
+			}}
+		>
+			<option value="">Watchlist first</option>
+			<option value="highest">Highest bonus %</option>
+			<option value="lowest">Lowest bonus %</option>
+		</select>
 		<label class="free"
 			><input type="checkbox" bind:checked={free} onchange={() => (limit = 20)} /> No annual fee</label
 		>
@@ -294,15 +313,24 @@
 			{/if}
 		</div>
 	{:else}
+		{#if sort === 'highest' || sort === 'lowest'}
+			<p class="basis">
+				Bonus % = cash value ÷ required spend, before fees. Unavailable rates appear last.
+			</p>
+		{/if}
 		<div class="offer-list">
 			<div class="columns head" aria-hidden="true">
 				<span>Card &amp; annual fee</span><span>{feed.stale ? 'Last seen' : 'Current bonus'}</span
-				><span>Best seen</span><span>Required spend</span><span></span>
+				><span>Best seen</span><span>Required spend</span><span
+					class:ranked={sort === 'highest' || sort === 'lowest'}
+					>Bonus %{sort === 'highest' ? ' ↓' : sort === 'lowest' ? ' ↑' : ''}</span
+				><span></span>
 			</div>
 			{#each results.slice(0, limit) as row (row.offer.id)}
 				{@const offer = row.offer}
 				{@const brand = issuerName(offer.issuer)}
 				{@const history = historicalSource(offer)}
+				{@const cash = cardCashValue(offer)}
 				{@const shown = expanded === offer.id}
 				{@const protectedMatch = row.match === 'paid' || row.match === 'in-progress'}
 				<article class:starred={row.watching} aria-label={brand + ' ' + offer.name}>
@@ -364,6 +392,17 @@
 							{:else if offer.current.details && offer.current.spend}<small>Additional terms</small
 								>{/if}
 						</div>
+						<div class="metric rate">
+							<small class="mobile-label">Bonus %</small>
+							<strong
+								class:ranked={row.rate !== null}
+								title={row.rate !== null && cash
+									? dollars(cash.dollars) + ' ÷ ' + dollars(offer.current.spend)
+									: 'No comparable cash amount or spend'}>{rateLabel(row.rate)}</strong
+							>
+							{#if cash?.source && row.rate !== null}<small>{dollars(cash.dollars)} value</small
+								>{/if}
+						</div>
 						<div class="actions">
 							{#if row.excluded && row.preference}
 								<button
@@ -407,6 +446,23 @@
 					{#if shown}
 						<div class="detail">
 							<div>
+								{#if row.rate !== null && cash}
+									<p>
+										<b>Bonus %</b> · {dollars(cash.dollars)} ÷ {dollars(offer.current.spend)} = {rateLabel(
+											row.rate
+										)} before fees.
+										{#if cash.source}
+											<a href={cash.source} target="_blank" rel="noopener noreferrer"
+												>{cash.basis} ↗</a
+											>{/if}
+									</p>
+								{:else}
+									<p>
+										Bonus % unavailable · {offer.current.spend
+											? 'No verified cash value for this reward.'
+											: 'No fixed spending threshold.'}
+									</p>
+								{/if}
 								{#if offer.previous}
 									<p>
 										<b>Previous best</b> · {rewardLabel(offer.currency, offer.previous.amount)} · {spendLabel(
@@ -463,6 +519,11 @@
 	{/if}
 	<details class="method">
 		<summary>How offers are compared</summary>
+		<p>
+			Bonus % divides the welcome bonus’s cash value by the required spend before annual fees.
+			Offers without a fixed spend or a known cash value appear last in either percentage sort. See
+			each offer for redemption conditions.
+		</p>
 		<p>
 			Best seen is the largest base bonus in this card’s tracked history, including the current
 			offer. Extra credits and perks are excluded. Check spend and timing separately. Targeted or
@@ -612,6 +673,14 @@
 		height: 16px;
 		accent-color: var(--accent);
 	}
+	.ranked {
+		color: var(--positive);
+	}
+	.basis {
+		color: var(--muted);
+		margin: -0.3rem 0 0.8rem;
+		font-size: 0.76rem;
+	}
 	.result-count {
 		color: var(--muted);
 		font-size: 0.74rem;
@@ -627,7 +696,9 @@
 	}
 	.columns {
 		display: grid;
-		grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr) 9.1rem;
+		grid-template-columns:
+			minmax(0, 1.85fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.15fr) minmax(4rem, 0.68fr)
+			9.1rem;
 		gap: 1rem;
 		align-items: center;
 		padding: 0.95rem 1.15rem;
@@ -848,7 +919,7 @@
 	@media (max-width: 940px) {
 		.columns {
 			gap: 0.65rem;
-			grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 8.6rem;
+			grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr)) 4rem 8.6rem;
 			padding-inline: 0.9rem;
 		}
 		.product {
@@ -882,12 +953,9 @@
 			grid-row: 1;
 			align-self: start;
 		}
-		.spend {
-			grid-column: 1/-1;
-			display: flex;
-			flex-wrap: wrap;
-			column-gap: 0.55rem;
-			align-items: baseline;
+		.spend,
+		.rate {
+			align-self: start;
 		}
 		.product {
 			align-items: start;
@@ -924,7 +992,16 @@
 		.initials {
 			display: none;
 		}
+		select {
+			min-width: 0;
+			padding-inline: 0.45rem;
+		}
+		.tools {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) minmax(9.3rem, 1.35fr);
+		}
 		.search {
+			grid-column: 1/-1;
 			min-width: 100%;
 			max-width: none;
 		}

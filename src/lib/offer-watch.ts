@@ -1,3 +1,4 @@
+import { bonusRate, cardCashValue } from './offer-rate';
 import { resolveBonusPayment, type BonusChurnAutomationResult } from './bonus-churn-automatic';
 import type { AccountBonus, Card } from './types';
 
@@ -104,6 +105,7 @@ export interface OfferRow {
 	excluded: boolean;
 	high: number | null;
 	atHigh: boolean;
+	rate: number | null;
 }
 
 export type OfferInventory = {
@@ -278,6 +280,7 @@ export function buildOfferRows(
 				match === 'paid' ||
 				match === 'in-progress' ||
 				(Boolean(match) && preference !== 'watch');
+			const cash = cardCashValue(offer);
 			const high = offer.previous ? Math.max(offer.current.amount, offer.previous.amount) : null;
 			return {
 				offer,
@@ -286,7 +289,8 @@ export function buildOfferRows(
 				excluded,
 				watching: preference === 'watch' && !excluded,
 				high,
-				atHigh: high === offer.current.amount
+				atHigh: high === offer.current.amount,
+				rate: cash ? bonusRate(cash.dollars, offer.current.spend) : null
 			};
 		})
 		.sort(

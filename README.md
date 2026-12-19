@@ -56,6 +56,10 @@ Git repository -> source code and synthetic tests only
 
 ## Welcome offer data
 
+Under **Churns → Offer watch**, choose **Brokerage** for Schwab’s published offers, sorted by **Highest bonus %**. **Community** shows reported deals and illustrative negotiation targets. **All** compares both with separate labels. Expand an offer for its requirements and follow the dated source to check availability. This list is a dated comparison, separate from the live card feed.
+
+**Highest bonus %** compares the one-time bonus with the required deposit or card spend before fees. Holding periods and interest are excluded. The credit card view starts with watched cards and supports either percentage order. Known cash redemptions are linked in the offer details. Cards without a comparable value or fixed spending requirement sort last. The URL preserves sort and source choices when reloaded.
+
 Offer watch reads the [Offer Optimist public export](https://github.com/andenacitelli/credit-card-bonuses-api) through the ChipDue server on opening, on return to the page, and every four hours while visible. The server caches the public catalog for up to four hours. It checks for an expired offer before listing it. If the source is unavailable, the page identifies a previously fetched catalog or a small dated reference snapshot. The source has its own [license terms](THIRD_PARTY_NOTICES.md).
 
 The comparison uses each card’s native reward units and excludes extra credits. A high is the largest tracked base bonus for that product. Spending requirements, targeting, application channels, and issuer eligibility can differ. Confirm the terms before applying. Cards and saved offers are matched in the workspace, including payment evidence from connected activity. A card match by itself never establishes that a bonus was earned. A manual earned mark only affects Offer watch.

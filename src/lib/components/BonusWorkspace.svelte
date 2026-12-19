@@ -28,6 +28,7 @@
 	import { asset, resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import OfferWatch from '#lib/components/OfferWatch.svelte';
+	import BrokerageOffers from './BrokerageOffers.svelte';
 	import {
 		issuerName,
 		draftName,
@@ -72,6 +73,9 @@
 	let { view = 'bonuses' }: { view?: 'bonuses' | 'churns' } = $props();
 
 	const showOffers = $derived(view === 'churns' && page.url.searchParams.get('view') === 'offers');
+	const brokerage = $derived(showOffers && page.url.searchParams.get('category') === 'brokerage');
+	const cardOffersUrl = resolve('/churns') + '?view=offers';
+	const brokerageUrl = cardOffersUrl + '&category=brokerage';
 	let draftOffer = $state.raw<CardOffer | null>(null);
 	let deadlineEdited = $state(false);
 	let matchingCardIds = $state<string[]>([]);
@@ -1399,7 +1403,7 @@
 	<meta
 		name="description"
 		content={view === 'churns'
-			? 'Compare card welcome offers and track repeat bonus eligibility.'
+			? 'Compare card and brokerage offers and track repeat bonus eligibility.'
 			: 'Track account signup bonuses, requirements, payouts, and closing dates.'}
 	/>
 </svelte:head>
@@ -1421,7 +1425,7 @@
 							>Repeat bonuses</a
 						>
 						<a
-							href={resolve('/churns') + '?view=offers'}
+							href={brokerage ? brokerageUrl : cardOffersUrl}
 							aria-current={showOffers ? 'page' : undefined}>Offer watch</a
 						>
 					</nav>
@@ -1429,7 +1433,12 @@
 					<p>Track current bonus requirements, deadlines, and payouts.</p>
 				{/if}
 			</div>
-			{#if !showOffers}
+			{#if showOffers}
+				<nav class="churn-views categories" aria-label="Offer category">
+					<a href={cardOffersUrl} aria-current={!brokerage ? 'page' : undefined}>Credit cards</a>
+					<a href={brokerageUrl} aria-current={brokerage ? 'page' : undefined}>Brokerage</a>
+				</nav>
+			{:else}
 				<button class="finance-button" type="button" onclick={openAdd}
 					>{view === 'churns' ? '+ Add past account' : '+ Add bonus'}</button
 				>
@@ -1467,6 +1476,8 @@
 					>Try again</button
 				>
 			</div>
+		{:else if brokerage}
+			<BrokerageOffers {accounts} />
 		{:else if showOffers}
 			<OfferWatch
 				{bonuses}
@@ -1857,6 +1868,15 @@
 		border: 1px solid var(--line);
 		border-radius: 10px;
 		background: var(--paper-soft);
+	}
+	.categories {
+		margin-top: 0;
+		align-self: flex-start;
+	}
+	@media (min-width: 621px) {
+		.categories {
+			align-self: flex-end;
+		}
 	}
 	.churn-views a {
 		padding: 0.64rem 1rem;
