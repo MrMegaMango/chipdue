@@ -23,6 +23,7 @@ ChipDue stores only the fields required for the private financial workspace:
 - A user-selected account nickname, optional institution, account type, personal or business classification, lifecycle status, and optional last four characters
 - Optional account balance, brokerage cost basis or contributions, opening date, private notes, data source, and last-sync time
 - A user-selected bonus name, optional linked account and institution, reward value, lifecycle status, requirements checklist, opening date, requirement deadline, expected or actual payout dates, safe-to-close date, and private notes
+- Encrypted offer watch preferences for cards you star, hide or mark earned, stored separately from bonus records
 - A user-selected card nickname and optional issuer name
 - Optional last four digits
 - Statement balance, minimum payment, and current balance
@@ -45,7 +46,9 @@ A Google binding cannot be removed, replaced, or moved to another ChipDue accoun
 
 ## Network activity
 
-In local manual mode, ChipDue makes no application-level network requests after dependencies have been installed. Private cloud mode necessarily sends requests between the browser, Vercel, and Neon. Those providers process request or service metadata under their own policies even though Neon application records are ciphertext.
+Core manual record keeping works offline in local mode. Private cloud mode necessarily sends requests between the browser, Vercel, and Neon. Those providers process request or service metadata under their own policies even though Neon application records are ciphertext.
+
+When you open **Churns → Offer watch**, the server fetches the same public card catalog from GitHub for everyone and caches it in memory for up to four hours. No user identifiers, card names, watch preferences, search queries, or transaction data are sent to the source. In local mode GitHub receives the usual network metadata for a request from your computer. In cloud mode the request comes from the deployment. Opening an external offer or history link contacts the destination directly.
 
 Plaid is optional in both modes. When you explicitly start Plaid Link:
 

@@ -26,6 +26,16 @@
 
 <script lang="ts">
 	import { asset, resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import OfferWatch from '#lib/components/OfferWatch.svelte';
+	import {
+		issuerName,
+		draftName,
+		rewardLabel,
+		spendLabel,
+		offerDeadline,
+		type CardOffer
+	} from '#lib/offer-watch.ts';
 	import { onMount } from 'svelte';
 	import {
 		resolveBonusPayment,
@@ -61,6 +71,10 @@
 
 	let { view = 'bonuses' }: { view?: 'bonuses' | 'churns' } = $props();
 
+	const showOffers = $derived(view === 'churns' && page.url.searchParams.get('view') === 'offers');
+	let draftOffer = $state.raw<CardOffer | null>(null);
+	let deadlineEdited = $state(false);
+	let matchingCardIds = $state<string[]>([]);
 	type RuntimeMode = 'local' | 'cloud';
 	type SessionResponse = { mode: RuntimeMode; authenticated: boolean; dataRevision: string | null };
 	type AccountActivity = {
@@ -134,6 +148,9 @@
 	let queryPrefillHandled = false;
 	let failedLogoUrls = $state<string[]>([]);
 
+	const selectableCards = $derived(
+		draftOffer ? cards.filter((card) => matchingCardIds.includes(card.id)) : cards
+	);
 	const pipelineBonuses = $derived(bonuses.filter((bonus) => !bonus.trackingOnly));
 	const activeBonuses = $derived(
 		pipelineBonuses.filter((bonus) => activeStatuses.has(paymentFor(bonus).status))
@@ -575,7 +592,31 @@
 		return bonus.requirements.filter((requirement) => requirement.completed).length;
 	}
 
+	function openOffer(offer: CardOffer, cardIds: string[]): void {
+		matchingCardIds = cardIds;
+		const issuer = issuerName(offer.issuer);
+		const amount = rewardLabel(offer.currency, offer.current.amount);
+		draftOffer = offer;
+		deadlineEdited = false;
+		editingId = null;
+		form = {
+			...blankForm(),
+			institution: issuer,
+			name: draftName(offer),
+			cardId: cardIds.length === 1 ? cardIds[0] : '',
+			spendTarget: offer.current.spend || undefined,
+			reward: offer.currency === 'USD' ? offer.current.amount : undefined,
+			notes: [amount + ' · ' + spendLabel(offer.current), offer.current.details, offer.url]
+				.filter(Boolean)
+				.join('\n')
+				.slice(0, 1000)
+		};
+		formError = '';
+		dialogOpen = true;
+	}
+
 	function openAdd(): void {
+		draftOffer = null;
 		editingId = null;
 		form = blankForm();
 		if (view === 'churns') {
@@ -596,6 +637,7 @@
 	}
 
 	function openEdit(bonus: AccountBonus): void {
+		draftOffer = null;
 		editingId = bonus.id;
 		const account = linkedAccount(bonus);
 		form = {
@@ -682,6 +724,9 @@
 	}
 
 	function handleOpenedDateChange(): void {
+		if (draftOffer && !form.offerTemplateId && !deadlineEdited) {
+			form.requirementDeadline = offerDeadline(form.openedDate, draftOffer.current.days);
+		}
 		if (selectedOffer && isOfferDateEligible(selectedOffer, form.openedDate)) {
 			form.offerDateOverrideConfirmed = false;
 		}
@@ -696,7 +741,7 @@
 		form.accountId = '';
 		form.offerTemplateId = '';
 		form.offerDateOverrideConfirmed = false;
-		form.institution = card.issuer ?? form.institution;
+		if (!draftOffer) form.institution = card.issuer ?? form.institution;
 	}
 
 	function closeDialog(): void {
@@ -1354,7 +1399,7 @@
 	<meta
 		name="description"
 		content={view === 'churns'
-			? 'Track when you can apply for another account bonus.'
+			? 'Compare card welcome offers and track repeat bonus eligibility.'
 			: 'Track account signup bonuses, requirements, payouts, and closing dates.'}
 	/>
 </svelte:head>
@@ -1370,15 +1415,25 @@
 		<section class="finance-toolbar" aria-labelledby="bonuses-title">
 			<div>
 				<h1 id="bonuses-title">{view === 'churns' ? 'Churns' : 'Bonuses'}</h1>
-				<p>
-					{view === 'churns'
-						? 'When you can apply for another bonus, based on your previous accounts and offers.'
-						: 'Track current bonus requirements, deadlines, and payouts.'}
-				</p>
+				{#if view === 'churns'}
+					<nav class="churn-views" aria-label="Churns views">
+						<a href={resolve('/churns')} aria-current={!showOffers ? 'page' : undefined}
+							>Repeat bonuses</a
+						>
+						<a
+							href={resolve('/churns') + '?view=offers'}
+							aria-current={showOffers ? 'page' : undefined}>Offer watch</a
+						>
+					</nav>
+				{:else}
+					<p>Track current bonus requirements, deadlines, and payouts.</p>
+				{/if}
 			</div>
-			<button class="finance-button" type="button" onclick={openAdd}
-				>{view === 'churns' ? '+ Add past account' : '+ Add bonus'}</button
-			>
+			{#if !showOffers}
+				<button class="finance-button" type="button" onclick={openAdd}
+					>{view === 'churns' ? '+ Add past account' : '+ Add bonus'}</button
+				>
+			{/if}
 		</section>
 
 		{#if view === 'bonuses'}
@@ -1412,6 +1467,14 @@
 					>Try again</button
 				>
 			</div>
+		{:else if showOffers}
+			<OfferWatch
+				{bonuses}
+				{cards}
+				tracking={automaticTracking}
+				trackingError={automaticTrackingError}
+				ontrack={openOffer}
+			/>
 		{:else if view === 'churns'}
 			<BonusChurnPanel
 				{bonuses}
@@ -1492,9 +1555,11 @@
 						{editingId ? 'Edit bonus' : form.trackingOnly ? 'Add past account' : 'Add bonus'}
 					</h2>
 					<p>
-						{form.trackingOnly
-							? 'Record the history used to estimate your next bonus date.'
-							: 'Confirm the exact offer; ChipDue will lock in that published version’s rules.'}
+						{draftOffer
+							? 'Confirm your accepted offer before saving. This adds a bonus to ChipDue.'
+							: form.trackingOnly
+								? 'Record the history used to estimate your next bonus date.'
+								: 'Confirm the exact offer to save this version’s rules.'}
 					</p>
 				</div>
 				<button type="button" aria-label="Close" onclick={closeDialog}>×</button>
@@ -1531,7 +1596,7 @@
 							</select>
 							<small>Sets the reward and deposit amount to track.</small>
 						{:else}
-							<label for="bonus-value">Bonus value</label>
+							<label for="bonus-value">{draftOffer ? 'Cash value (USD)' : 'Bonus value'}</label>
 							<input
 								id="bonus-value"
 								type="number"
@@ -1539,27 +1604,32 @@
 								step="0.01"
 								bind:value={form.reward}
 								readonly={Boolean(form.offerTemplateId)}
-								placeholder="500.00"
+								placeholder={draftOffer && draftOffer.currency !== 'USD' ? 'Optional' : '500.00'}
 							/>
+							{#if draftOffer && draftOffer.currency !== 'USD'}<small
+									>{rewardLabel(draftOffer.currency, draftOffer.current.amount)} saved in notes. Enter
+									a cash value only if known.</small
+								>{/if}
 						{/if}
 					</div>
-					<div class="finance-field">
-						<label for="bonus-account">Linked account</label>
-						<select
-							id="bonus-account"
-							bind:value={form.accountId}
-							onchange={handleAccountChange}
-							disabled={Boolean(form.cardId)}
-						>
-							<option value="">No linked account</option>
-							{#if form.accountId && !formAccount}
-								<option value={form.accountId}>Saved account (no longer connected)</option>
-							{/if}
-							{#each accounts as account (account.id)}
-								<option value={account.id}>{account.nickname}</option>
-							{/each}
-						</select>
-					</div>
+					{#if !draftOffer}<div class="finance-field">
+							<label for="bonus-account">Linked account</label>
+							<select
+								id="bonus-account"
+								bind:value={form.accountId}
+								onchange={handleAccountChange}
+								disabled={Boolean(form.cardId)}
+							>
+								<option value="">No linked account</option>
+								{#if form.accountId && !formAccount}
+									<option value={form.accountId}>Saved account (no longer connected)</option>
+								{/if}
+								{#each accounts as account (account.id)}
+									<option value={account.id}>{account.nickname}</option>
+								{/each}
+							</select>
+						</div>
+					{/if}
 					<div class="finance-field">
 						<label for="bonus-card">Linked credit card</label>
 						<select
@@ -1569,11 +1639,15 @@
 							disabled={Boolean(form.accountId)}
 						>
 							<option value="">No linked card</option>
-							{#each cards as card (card.id)}
+							{#each selectableCards as card (card.id)}
 								<option value={card.id}>{card.nickname}</option>
 							{/each}
 						</select>
-						<small>Link card bonuses here to track eligible spending on the Cards page.</small>
+						<small
+							>{draftOffer && !selectableCards.length
+								? 'No matching card yet. You can link it later in Bonuses.'
+								: 'Link a card to track its eligible spending.'}</small
+						>
 					</div>
 					<div class="finance-field">
 						<label for="bonus-spend-target">Required card spend</label>
@@ -1586,47 +1660,48 @@
 							placeholder="1000.00"
 						/>
 					</div>
-					<div class="finance-field wide offer-picker">
-						<label for="bonus-offer">Verified offer</label>
-						<select
-							id="bonus-offer"
-							bind:value={form.offerTemplateId}
-							onchange={handleOfferChange}
-							disabled={!formAccount}
-						>
-							<option value="">Manual rules</option>
-							{#each selectableOffers as offer (offer.id)}
-								<option value={offer.id}>
-									{offer.name} · {offer.versionLabel}
-								</option>
-							{/each}
-						</select>
-						<small>
-							{#if !formAccount}
-								Link an account first to see matching offers.
-							{:else if compatibleOffers.length > 0}
-								Choose the exact offer you enrolled in. Your bank connection cannot confirm the
-								promotion code for you.
-							{:else if institutionOffers.length > 0}
-								Only past verified offer versions match this account. Select the exact one and
-								record the bank’s confirmation if it applies.
-							{:else}
-								No current verified offer matches this account and opening date. Use manual rules.
+					{#if !draftOffer}<div class="finance-field wide offer-picker">
+							<label for="bonus-offer">Verified offer</label>
+							<select
+								id="bonus-offer"
+								bind:value={form.offerTemplateId}
+								onchange={handleOfferChange}
+								disabled={!formAccount}
+							>
+								<option value="">Manual rules</option>
+								{#each selectableOffers as offer (offer.id)}
+									<option value={offer.id}>
+										{offer.name} · {offer.versionLabel}
+									</option>
+								{/each}
+							</select>
+							<small>
+								{#if !formAccount}
+									Link an account first to see matching offers.
+								{:else if compatibleOffers.length > 0}
+									Choose the exact offer you enrolled in. Your bank connection cannot confirm the
+									promotion code for you.
+								{:else if institutionOffers.length > 0}
+									Only past verified offer versions match this account. Select the exact one and
+									record the bank’s confirmation if it applies.
+								{:else}
+									No current verified offer matches this account and opening date. Use manual rules.
+								{/if}
+							</small>
+							{#if selectedOfferDateWarning}
+								<small class="offer-warning">{selectedOfferDateWarning}</small>
+								<label class="offer-exception">
+									<input type="checkbox" bind:checked={form.offerDateOverrideConfirmed} />
+									<span>
+										<strong>Bank-confirmed enrollment</strong>
+										<small>
+											The bank confirmed this exact offer applies despite the published dates.
+										</small>
+									</span>
+								</label>
 							{/if}
-						</small>
-						{#if selectedOfferDateWarning}
-							<small class="offer-warning">{selectedOfferDateWarning}</small>
-							<label class="offer-exception">
-								<input type="checkbox" bind:checked={form.offerDateOverrideConfirmed} />
-								<span>
-									<strong>Bank-confirmed enrollment</strong>
-									<small>
-										The bank confirmed this exact offer applies despite the published dates.
-									</small>
-								</span>
-							</label>
-						{/if}
-					</div>
+						</div>
+					{/if}
 					<div class="finance-field">
 						<label for="bonus-institution">Institution</label>
 						<input
@@ -1672,8 +1747,13 @@
 							id="bonus-deadline"
 							type="date"
 							bind:value={form.requirementDeadline}
+							oninput={() => (deadlineEdited = true)}
 							readonly={Boolean(form.offerTemplateId)}
 						/>
+						{#if draftOffer && !deadlineEdited}<small
+								>Estimate uses {draftOffer.current.days} days including opening day. Confirm the date
+								with your issuer.</small
+							>{/if}
 					</div>
 					<div class="finance-field">
 						<label for="bonus-payout">Expected payout</label>
@@ -1769,6 +1849,31 @@
 {#if toast}<div class="finance-toast" role="status">{toast}</div>{/if}
 
 <style>
+	.churn-views {
+		display: inline-flex;
+		margin-top: 1rem;
+		padding: 4px;
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		background: var(--paper-soft);
+	}
+	.churn-views a {
+		padding: 0.64rem 1rem;
+		font-size: 0.83rem;
+		color: var(--muted);
+		font-weight: 700;
+		text-decoration: none;
+		border-radius: 7px;
+	}
+	.churn-views a:hover {
+		color: var(--accent-dark);
+	}
+	.churn-views a[aria-current] {
+		color: var(--on-accent);
+		background: var(--accent);
+		box-shadow: 0 2px 0 var(--accent-dark);
+	}
+
 	.skip-link {
 		position: fixed;
 		top: 0.75rem;

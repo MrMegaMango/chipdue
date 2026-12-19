@@ -12,6 +12,7 @@ Choose one of two deployment modes:
 ## Features
 
 - Keep a private inventory of personal and business checking, savings, cash-management, and brokerage accounts.
+- Open **Churns → Offer watch** to compare welcome bonuses with the best base amount seen for each card. Stars pin offers, and **At high** filters to matching or higher amounts. **Matched & hidden** separates products found in cards or bonus history from new offers. Check an offer’s details to review the source, hide it, mark it earned, or draft a bonus using the current terms. Saving the draft copies those terms into your private bonus tracker.
 - Track signup bonuses from opening through requirements, qualification, payout, and safe-to-close dates.
 - Track repeat-bonus timing automatically from supported saved offers and connected bank or card activity. Posted payout evidence updates the countdown as accounts sync; projections stay separate from confirmed dates. Missing closure dates or offer-specific restrictions remain explicit, with manual corrections available as a fallback.
 - Automatically refresh eligible bank and brokerage balances through an installed financial-data provider.
@@ -51,6 +52,12 @@ Browser memory -> authenticated Vercel Function -> encrypted Neon Postgres rows
 
 Git repository -> source code and synthetic tests only
 ```
+
+## Welcome offer data
+
+Offer watch reads the [Offer Optimist public export](https://github.com/andenacitelli/credit-card-bonuses-api) through the ChipDue server on opening, on return to the page, and every four hours while visible. The server caches the public catalog for up to four hours. It checks for an expired offer before listing it. If the source is unavailable, the page identifies a previously fetched catalog or a small dated reference snapshot. The source has its own [license terms](THIRD_PARTY_NOTICES.md).
+
+The comparison uses each card’s native reward units and excludes extra credits. A high is the largest tracked base bonus for that product. Spending requirements, targeting, application channels, and issuer eligibility can differ. Confirm the terms before applying. Cards and saved offers are matched in the workspace, including payment evidence from connected activity. A card match by itself never establishes that a bonus was earned. A manual earned mark only affects Offer watch.
 
 ## Financial-data providers
 
