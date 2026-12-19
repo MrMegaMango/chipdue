@@ -344,6 +344,9 @@ describe.sequential('encrypted financial records', () => {
 			requiresClosed: true,
 			openedDate: '2020-01-10',
 			closedDate: '2026-08-15',
+			couponEnrolledDate: '2020-01-12',
+			noOpenAccountAsOf: '2026-08-17',
+			noNegativeClosureAsOf: '2026-08-20',
 			manualEligibleDate: null,
 			presetId: 'example-bank-repeat',
 			sourceUrl: 'https://bank.example/repeat-offer',
@@ -372,6 +375,7 @@ describe.sequential('encrypted financial records', () => {
 		resetCryptoStateForTests();
 		expect((await getBonus(bonus.id)).churn).toEqual(churn);
 		expect((await listBonuses())[0].churn).toEqual(churn);
+		expect((await updateBonus(bonus.id, { status: 'closed' })).churn).toEqual(churn);
 	});
 
 	it('preserves repeat tracking on unrelated updates and explicitly clears it', async () => {

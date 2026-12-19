@@ -179,6 +179,19 @@ describe('repeat bonus tracking validation', () => {
 		);
 	});
 
+	it.each(['couponEnrolledDate', 'noOpenAccountAsOf', 'noNegativeClosureAsOf'])(
+		'accepts an optional calendar date or explicit clearing for %s',
+		(field) => {
+			expect(bonusChurnSchema.parse({ mode: 'manual' })).not.toHaveProperty(field);
+			for (const value of ['2024-02-29', null]) {
+				const churn = { mode: 'manual', [field]: value };
+				expect(updateBonusSchema.parse({ churn }).churn).toMatchObject(churn);
+			}
+			const churn = { mode: 'manual', [field]: '2023-02-29' };
+			expect(updateBonusSchema.safeParse({ churn }).success).toBe(false);
+		}
+	);
+
 	it.each(['https://bank.example/offer?campaign=repeat', 'http://bank.example/terms'])(
 		'accepts an offer source URL: %s',
 		(sourceUrl) => {

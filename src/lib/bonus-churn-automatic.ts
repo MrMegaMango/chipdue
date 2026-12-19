@@ -398,6 +398,10 @@ export function resolveAutomaticBonusChurn(
 		detail = category
 			? offerSpecificDetail(category, bonus)
 			: `${effectiveRule.notes ?? 'The saved offer includes repeat-bonus restrictions.'} Review the next offer before assuming eligibility.`;
+	} else if (effectiveRule.mode === 'manual' && tracker.reviewDate) {
+		statusLabel = tracker.status === 'ready' ? 'Reminder due' : 'Reminder scheduled';
+		detail =
+			'You chose this review date. Check the current offer and confirm your account history.';
 	} else if (tracker.status === 'ready') {
 		statusLabel = 'Offer review due';
 		detail = `The tracked cooldown ended on ${formatBonusChurnDate(tracker.reviewDate)}. Review current offer terms before applying again.`;

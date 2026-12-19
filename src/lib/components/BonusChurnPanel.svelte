@@ -11,6 +11,9 @@
 		resolveAutomaticBonusChurn,
 		type BonusChurnAutomationResult
 	} from '#lib/bonus-churn-automatic.ts';
+	import { buildChurnReview, dateEvidence, type ChurnReview } from '#lib/bonus-churn-checks.ts';
+	import ChurnChecklist from './ChurnChecklist.svelte';
+	import { checkingOfferOption } from '#lib/personal-checking.ts';
 	import { clearPrivateApiCache } from '#lib/private-api-cache.ts';
 	import { currentTime } from '#lib/sync-time.ts';
 	import type {
@@ -25,6 +28,7 @@
 		bonuses,
 		onupdated,
 		onedit,
+		bonusLogoUrl,
 		tracking = {},
 		loading = false,
 		error: trackingError = '',
@@ -34,6 +38,7 @@
 		bonuses: AccountBonus[];
 		onupdated: (bonus: AccountBonus) => void;
 		onedit: (bonus: AccountBonus) => void;
+		bonusLogoUrl: (bonus: AccountBonus) => string | null;
 		tracking?: Record<string, BonusChurnAutomationResult>;
 		loading?: boolean;
 		error?: string;
@@ -59,28 +64,49 @@
 	let notice = $state('');
 	let requestVersion = 0;
 	const today = $derived(getBonusChurnToday(new Date($currentTime)));
-	const rank = { ready: 0, waiting: 1, needs_info: 2, unconfigured: 3, restricted: 4 };
+	const rank = { review: 0, missing: 1, waiting: 2, other: 3 };
+	const labels = {
+		all: 'All',
+		review: 'Review now',
+		missing: 'Missing dates',
+		waiting: 'Upcoming',
+		other: 'Offer-specific'
+	} as const;
+	type Filter = keyof typeof labels;
+	let filter = $state<Filter>('all');
+	let failedLogos = $state<string[]>([]);
+	const history = $derived(bonuses.map((bonus) => ({ bonus, result: resultFor(bonus) })));
 	const rows = $derived(
-		bonuses
-			.map((bonus) => ({ bonus, result: resultFor(bonus) }))
+		history
+			.map((item) => ({
+				...item,
+				review: buildChurnReview(item, accounts, today, history)
+			}))
 			.toSorted(
 				(a, b) =>
-					rank[a.result.tracker.status] - rank[b.result.tracker.status] ||
-					(a.result.tracker.reviewDate ?? a.result.projectionDate ?? '').localeCompare(
-						b.result.tracker.reviewDate ?? b.result.projectionDate ?? ''
+					rank[a.review.group] - rank[b.review.group] ||
+					(a.review.reviewDate ?? a.result.projectionDate ?? '').localeCompare(
+						b.review.reviewDate ?? b.result.projectionDate ?? ''
 					) ||
 					a.bonus.name.localeCompare(b.bonus.name)
 			)
 	);
-	const readyCount = $derived(
-		rows.filter(({ result }) => result.tracker.status === 'ready').length
+	const filters = $derived(
+		(Object.keys(labels) as Filter[])
+			.map((id) => ({
+				id,
+				label: labels[id],
+				count: id === 'all' ? rows.length : rows.filter((row) => row.review.group === id).length
+			}))
+			.filter((f) => f.count || f.id === filter)
 	);
-	const waitingCount = $derived(
-		rows.filter(({ result }) => result.tracker.status === 'waiting').length
+	const visibleRows = $derived(
+		rows.filter((row) => filter === 'all' || row.review.group === filter)
 	);
-	const editingResult = $derived(
-		editing ? resultFor(bonuses.find((bonus) => bonus.id === editing?.id) ?? editing) : null
-	);
+	const editingRow = $derived(editing && rows.find((row) => row.bonus.id === editing?.id));
+	const editingResult = $derived(editingRow?.result);
+	const review = $derived(editingRow?.review);
+	const offerOption = $derived(editing && checkingOfferOption(editing, accounts));
 	const automaticResult = $derived(
 		editing
 			? resolveAutomaticBonusChurn({ ...editing, churn: null }, activityFor(editing), today)
@@ -153,16 +179,6 @@
 				: 'Offer-specific terms';
 	}
 
-	function dateEvidence(source: 'saved' | 'transaction' | 'account' | null): string {
-		return source === 'transaction'
-			? 'Detected in posted account activity'
-			: source === 'account'
-				? 'From the linked account'
-				: source === 'saved'
-					? 'Saved date'
-					: 'Not confirmed in available data';
-	}
-
 	function checkedLabel(value: string | null): string | null {
 		if (!value || !Number.isFinite(new Date(value).getTime())) return null;
 		return new Intl.DateTimeFormat('en-US', {
@@ -217,6 +233,7 @@
 		error = '';
 		notice = '';
 		dialog.showModal();
+		dialog.scrollTop = 0;
 	}
 
 	function changeRule(): void {
@@ -312,15 +329,6 @@
 				return;
 			}
 		}
-		const bonusId = editing.id;
-		const currentBonus = bonuses.find((bonus) => bonus.id === bonusId);
-		if (currentBonus && currentBonus.updatedAt !== editing.updatedAt) {
-			error = 'This bonus was updated. Close and reopen details before saving your correction.';
-			return;
-		}
-		busy = true;
-		error = '';
-		const version = ++requestVersion;
 		const churn =
 			selection === 'automatic'
 				? null
@@ -332,12 +340,42 @@
 						sourceUrl: sourceUrl.trim() || null,
 						notes: notes.trim() || null
 					};
-		const savePaidDate = paidDateEdited && paidDate !== (editing.paidDate ?? '');
+		await persist(churn, paidDateEdited ? paidDate : undefined);
+	}
+
+	async function saveHistory(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
+		event.preventDefault();
+		if (!editing?.churn || !review?.personal) return;
+		const data = new FormData(event.currentTarget);
+		const confirmed = { ...editing.churn };
+		const asOf = (name: string, previous?: string | null) =>
+			data.has(name) ? today : previous === today ? null : previous;
+		if (review.personal.bank === 'chase') {
+			confirmed.couponEnrolledDate = String(data.get('enrolled') || '') || null;
+			confirmed.closedDate = String(data.get('closed') || '') || null;
+			confirmed.noNegativeClosureAsOf = asOf('noNegative', confirmed.noNegativeClosureAsOf);
+		}
+		confirmed.noOpenAccountAsOf = asOf('noOpen', confirmed.noOpenAccountAsOf);
+		await persist(confirmed, data.has('paid') ? String(data.get('paid') || '') : undefined);
+	}
+
+	async function persist(churn: BonusChurn | null, payment?: string) {
+		if (!editing || busy) return;
+		const bonusId = editing.id;
+		const currentBonus = bonuses.find((bonus) => bonus.id === bonusId);
+		if (!currentBonus || currentBonus.updatedAt !== editing.updatedAt) {
+			error = 'This bonus was updated. Close and reopen details before saving your correction.';
+			return;
+		}
+		busy = true;
+		error = '';
+		const version = ++requestVersion;
+		const savePaidDate = payment !== undefined && payment !== (editing.paidDate ?? '');
 		try {
 			const response = await fetch(resolve('/api/bonuses/[id]', { id: bonusId }), {
 				method: 'PATCH',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ churn, ...(savePaidDate ? { paidDate: paidDate || null } : {}) })
+				body: JSON.stringify({ churn, ...(savePaidDate ? { paidDate: payment || null } : {}) })
 			});
 			if (!response.ok) {
 				if (response.status === 401) {
@@ -366,64 +404,111 @@
 	}
 </script>
 
+{#snippet terms(item: ChurnReview)}
+	{#if item.url}
+		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- The terms are an external offer. -->
+		<a class="terms-link" href={item.url} target="_blank" rel="noreferrer"
+			>Offer terms <span aria-hidden="true">↗</span></a
+		>
+	{/if}
+{/snippet}
+
+{#snippet timing(item: ChurnReview)}
+	{#if item.reviewDate}
+		<span class="timing">
+			{item.reminder === item.reviewDate ? 'Reminder' : 'Recheck'} · {formatBonusChurnDate(
+				item.reviewDate
+			)}
+			{#if item.days}<b>{item.days} {item.days === 1 ? 'day' : 'days'} left</b>{/if}
+		</span>
+	{/if}
+{/snippet}
+
 <section class="churn-panel" aria-labelledby="churn-title">
-	<div class="churn-heading">
-		<div>
-			<h2 id="churn-title">When can I earn it again?</h2>
-			<p>Repeat-bonus timing from your accounts, saved offers, and posted activity.</p>
+	<header class="churn-heading">
+		<h2 id="churn-title">Eligibility checks</h2>
+		<div class="churn-filters" role="group" aria-label="Filter repeat bonuses">
+			{#each filters as option (option.id)}
+				<button
+					type="button"
+					aria-pressed={filter === option.id}
+					onclick={() => (filter = option.id)}
+				>
+					{option.label} <span>{option.count}</span>
+				</button>
+			{/each}
 		</div>
-		<div class="churn-counts">
-			<span><strong>{readyCount}</strong> ready to review</span>
-			<span><strong>{waitingCount}</strong> cooling down</span>
-		</div>
-	</div>
+	</header>
 	{#if notice}<p class="churn-notice" role="status">{notice}</p>{/if}
 	{#if loading}<p class="churn-loading" role="status">Checking connected activity…</p>{/if}
-	{#if trackingError}<p class="churn-error" role="status">
-			{trackingError}
-		</p>{/if}
+	{#if trackingError}<p class="churn-error" role="status">{trackingError}</p>{/if}
 	{#if rows.length === 0}
 		<p class="churn-loading">Add a past account to track when you can earn its bonus again.</p>
+	{:else if !visibleRows.length}
+		<p class="churn-loading">
+			No matching bonuses. <button class="churn-link" type="button" onclick={() => (filter = 'all')}
+				>Show all</button
+			>
+		</p>
 	{/if}
-	<div class="churn-rows">
-		{#each rows as { bonus, result } (bonus.id)}
-			<div class="churn-row" class:ready={result.tracker.status === 'ready'}>
-				<div class="churn-name">
-					<strong>{bonus.name}</strong>
-					<span>{bonus.institution ?? 'Bonus offer'}</span>
-					<small class="churn-provenance">{provenance(result)}</small>
-				</div>
-				<div class="churn-state">
-					<span class="churn-badge" data-status={result.tracker.status}>{result.statusLabel}</span>
-					{#if result.tracker.reviewDate}<strong
-							>{formatBonusChurnDate(result.tracker.reviewDate)}</strong
-						>{/if}
-					{#if result.tracker.status === 'waiting'}<small
-							>{result.tracker.daysRemaining}
-							{result.tracker.daysRemaining === 1 ? 'day' : 'days'} to recheck</small
-						>{/if}
-					<small>{result.detail}</small>
-					{#if result.projectionDate}
-						<div class="churn-projection">
-							<span>Earliest estimated recheck</span><strong
-								>{formatBonusChurnDate(result.projectionDate)}</strong
-							><small>{result.projectionNote}</small>
-						</div>
+	{#each visibleRows as { bonus, result, review: item } (bonus.id)}
+		{@const logo = bonusLogoUrl(bonus)}
+		{@const showChecks = item.checks.length > 0}
+		<article class="churn-row" class:has-checks={showChecks} aria-label={bonus.name}>
+			<div class="churn-name">
+				{#if logo && !failedLogos.includes(logo)}
+					<img
+						src={logo}
+						alt=""
+						width="36"
+						height="36"
+						onerror={() => (failedLogos = [...failedLogos, logo])}
+					/>
+				{:else}
+					<span class="monogram" aria-hidden="true"
+						>{(bonus.institution || bonus.name).slice(0, 1)}</span
+					>
+				{/if}
+				<div>
+					<h3>{bonus.name}</h3>
+					{#if item.reviewDate}
+						{@render timing(item)}
+					{:else}
+						<span class="timing">{bonus.institution ?? provenance(result)}</span>
 					{/if}
 				</div>
+			</div>
+			<div class="churn-state">
+				<span class="churn-badge" data-tone={item.tone}>{item.status}</span>
+				{#if showChecks}
+					<ChurnChecklist checks={item.checks} />
+					<p class="next-action"><strong>Next</strong> {item.action}</p>
+				{:else}
+					<p class="short-detail">{item.action}</p>
+				{/if}
+				{#if result.projectionDate}
+					<div class="churn-projection">
+						<span>Earliest estimated recheck</span><strong
+							>{formatBonusChurnDate(result.projectionDate)}</strong
+						>
+						<small>{result.projectionNote}</small>
+					</div>
+				{/if}
+			</div>
+			<div class="churn-actions">
 				<button
 					type="button"
 					onclick={() => open(bonus)}
 					aria-label={`Repeat bonus details for ${bonus.name}`}
-					>Details <span aria-hidden="true">↗</span></button
+					>Details <span aria-hidden="true">›</span></button
 				>
+				{#if item.group === 'review'}{@render terms(item)}{/if}
 			</div>
-		{/each}
-	</div>
+		</article>
+	{/each}
 	<p class="churn-footnote">
-		Dates are reminders to review eligibility, not approval guarantees. Projections are labeled
-		separately from confirmed dates. Other accounts, prior bonuses, and current offer terms can
-		affect eligibility. Countdowns use Pacific time.
+		Checks use available records and Pacific dates. Reminders and estimates cannot guarantee a
+		bonus. Verify the offer with the bank before applying.
 	</p>
 </section>
 
@@ -431,6 +516,9 @@
 	bind:this={dialog}
 	class="finance-dialog churn-dialog"
 	aria-labelledby="repeat-bonus-title"
+	onclose={() => {
+		editing = null;
+	}}
 	oncancel={(event) => {
 		if (busy) event.preventDefault();
 	}}
@@ -444,75 +532,144 @@
 			>×</button
 		>
 	</header>
-	{#if editingResult}
+	{#if editingResult && review}
 		<div class="churn-detected">
 			<div class="churn-detected-state">
-				<span class="churn-badge" data-status={editingResult.tracker.status}
-					>{editingResult.statusLabel}</span
-				>
-				{#if editingResult.tracker.reviewDate}<strong
-						>{formatBonusChurnDate(editingResult.tracker.reviewDate)}</strong
-					>{/if}
-				<p>{editingResult.detail}</p>
+				<span class="churn-badge" data-tone={review.tone}>{review.status}</span>
+				{@render timing(review)}
+				{#if review.reminder && review.reviewDate !== review.reminder}
+					<span class="timing">Saved reminder · {formatBonusChurnDate(review.reminder)}</span>
+				{/if}
 			</div>
-			{#if editingResult.projectionDate}<div class="churn-projection">
+			{#if review.checks.length}
+				<ChurnChecklist checks={review.checks} detailed />
+				{#if review.group === 'missing'}<p>{editingResult.detail}</p>{/if}
+			{:else}
+				<p>{review.action}</p>
+			{/if}
+			{#if editingResult.projectionDate}
+				<div class="churn-projection">
 					<span>Earliest estimated recheck</span><strong
 						>{formatBonusChurnDate(editingResult.projectionDate)}</strong
-					><small>{editingResult.projectionNote}</small>
-				</div>{/if}
+					>
+					<small>{editingResult.projectionNote}</small>
+				</div>
+			{/if}
 			<div class="churn-detected-rule">
-				<h3>
-					{editingResult.ruleSource === 'saved' ? 'Saved rule or correction' : 'Detected rule'}
-				</h3>
-				<p>
-					{editingResult.effectiveRule
-						? editingResult.tracker.ruleSummary
-						: 'No confirmed repeat-bonus rule was found in the available offer terms.'}
-				</p>
-				{#if editingResult.sourceUrl}
-					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- Saved offer terms are an external URL. -->
-					<a href={editingResult.sourceUrl} target="_blank" rel="noreferrer">Offer terms ↗</a>
+				{#if review.personal}
+					<h3>
+						{review.personal.name}
+					</h3>
+					<p>
+						These checks cover repeat timing and account history. Confirm the current offer and
+						deposit requirements before applying.
+					</p>
+				{:else if review.checks.length}
+					<h3>{provenance(editingResult)}</h3>
+					<p>{editingResult.tracker.ruleSummary}</p>
 				{/if}
-				{#if editingResult.ruleVerifiedAt}<small class="churn-terms-checked">
-						Terms checked {formatBonusChurnDate(editingResult.ruleVerifiedAt)}
-					</small>{/if}
+				{@render terms(review)}
+				{#if review.checked}<small class="churn-terms-checked"
+						>Terms checked {formatBonusChurnDate(review.checked)}</small
+					>{/if}
 			</div>
-			<dl class="churn-evidence">
-				<div>
-					<dt>Bonus received</dt>
-					<dd>
-						{editingResult.paidDate
-							? formatBonusChurnDate(editingResult.paidDate)
-							: 'Not confirmed'}<small>{dateEvidence(editingResult.dateSources.paidDate)}</small>
-					</dd>
-				</div>
-				<div>
-					<dt>Account opened</dt>
-					<dd>
-						{editingResult.openedDate
-							? formatBonusChurnDate(editingResult.openedDate)
-							: 'Not confirmed'}<small>{dateEvidence(editingResult.dateSources.openedDate)}</small>
-					</dd>
-				</div>
-				<div>
-					<dt>Account closed</dt>
-					<dd>
-						{editingResult.closedDate
-							? formatBonusChurnDate(editingResult.closedDate)
-							: 'No recorded closure'}<small
-							>{dateEvidence(editingResult.dateSources.closedDate)}</small
-						>
-					</dd>
-				</div>
-			</dl>
-			{#if checkedLabel(editingResult.checkedAt)}<p class="churn-checked">
-					Activity checked {checkedLabel(editingResult.checkedAt)}
-				</p>{/if}
+			{#if review.personal && editing?.churn}
+				<details class="confirm-history">
+					<summary>Confirm account history</summary>
+					<form onsubmit={saveHistory}>
+						<fieldset class="churn-fieldset" disabled={busy}>
+							<p>Use dates from your bank. Leave estimates in your notes.</p>
+							<div class="finance-form-grid">
+								{#if review.personal.bank === 'chase'}
+									<label class="finance-field"
+										>Last coupon enrollment
+										<input
+											name="enrolled"
+											type="date"
+											max={today}
+											value={editing.churn.couponEnrolledDate ?? ''}
+										/>
+									</label>
+									<label class="finance-field"
+										>Actual closure
+										<input
+											name="closed"
+											type="date"
+											max={today}
+											value={editing.churn.closedDate ?? ''}
+										/>
+									</label>
+									<label class="churn-check wide">
+										<input
+											name="noNegative"
+											type="checkbox"
+											checked={editing.churn.noNegativeClosureAsOf === today}
+										/>
+										No Chase checking account was closed with a negative balance in the last three years.
+									</label>
+								{:else}
+									<label class="finance-field wide"
+										>Actual bonus posting date
+										<input name="paid" type="date" max={today} value={editing.paidDate ?? ''} />
+										{#if editingResult.dateSources.paidDate === 'transaction'}<small
+												>Leave blank to keep using the detected credit.</small
+											>{/if}
+									</label>
+								{/if}
+								<label class="churn-check wide">
+									<input
+										name="noOpen"
+										type="checkbox"
+										checked={editing.churn.noOpenAccountAsOf === today}
+									/>
+									I have no open personal checking account at {review.personal.bank === 'chase'
+										? 'Chase'
+										: 'Wells Fargo'} today.
+								</label>
+							</div>
+							{#if error}<p class="finance-form-error" role="alert">{error}</p>{/if}
+							<div class="finance-form-actions">
+								<button class="finance-button" type="submit" disabled={busy}
+									>{busy ? 'Saving…' : 'Save history'}</button
+								>
+							</div>
+						</fieldset>
+					</form>
+				</details>
+			{/if}
+			<details class="saved-history">
+				<summary>Dates and evidence</summary>
+				<dl class="churn-evidence">
+					{#each ['paidDate', 'openedDate', 'closedDate'] as key (key)}
+						{@const anchor = key as BonusChurnCondition['anchor']}
+						<div>
+							<dt>{anchorLabel(anchor)}</dt>
+							<dd>
+								{editingResult[anchor]
+									? formatBonusChurnDate(editingResult[anchor])
+									: 'Not confirmed'}
+								{#if editingResult.dateSources[anchor]}<small
+										>{dateEvidence(editingResult.dateSources[anchor])}</small
+									>{/if}
+							</dd>
+						</div>
+					{/each}
+				</dl>
+				{#if checkedLabel(editingResult.checkedAt)}<p class="churn-checked">
+						Activity checked {checkedLabel(editingResult.checkedAt)}
+					</p>{/if}
+				{#if editingResult.effectiveRule?.notes && editingResult.effectiveRule.mode !== 'restricted'}
+					<p class="evidence-notes">{editingResult.effectiveRule.notes}</p>
+				{/if}
+				{#if review.personal && editing?.notes && editing.notes !== editingResult.effectiveRule?.notes}
+					<p class="evidence-notes">{editing.notes}</p>
+				{/if}
+			</details>
 		</div>
 	{/if}
 	{#if editing}
 		<button
-			class="finance-button secondary"
+			class="finance-button secondary edit-record"
 			type="button"
 			disabled={busy}
 			onclick={() => {
@@ -683,6 +840,17 @@
 								>{/if}
 							<p>{preview.missing.length ? preview.missing.join(' · ') : preview.ruleSummary}</p>
 						</div>{/if}
+					{#if offerOption && selection !== 'automatic' && draft.mode !== 'restricted' && !review?.personal}
+						<label class="churn-check wide">
+							<input
+								type="checkbox"
+								checked={sourceUrl === offerOption.url}
+								onchange={(e) =>
+									(sourceUrl = e.currentTarget.checked ? offerOption.url : (draft.sourceUrl ?? ''))}
+							/>
+							Use {offerOption.name} terms for personal checking eligibility checks
+						</label>
+					{/if}
 					{#if selection !== 'automatic'}<details class="churn-details wide">
 							<summary>Rule source and private notes</summary>
 							<div class="finance-field">
@@ -695,7 +863,7 @@
 								/>
 							</div>
 							<div class="finance-field">
-								<label for="churn-notes">Eligibility notes</label><textarea
+								<label for="churn-notes">Private eligibility notes</label><textarea
 									id="churn-notes"
 									maxlength="2000"
 									bind:value={notes}></textarea>
@@ -724,73 +892,202 @@
 	}
 
 	.churn-panel {
-		margin: 1.5rem 0;
+		margin: 1.25rem 0;
 		border: 1px solid var(--line);
 		border-radius: 14px;
 		background: var(--paper);
 		overflow: hidden;
 	}
-	.churn-heading {
+	.churn-heading,
+	.churn-filters,
+	.churn-actions,
+	.churn-detected-state {
 		display: flex;
-		justify-content: space-between;
-		gap: 1rem;
-		padding: 1.1rem 1.2rem;
 		align-items: center;
+		flex-wrap: wrap;
+		gap: 0.55rem;
+	}
+	.churn-heading {
+		justify-content: space-between;
+		padding: 0.9rem 1.2rem;
 	}
 	.churn-heading h2 {
-		margin: 0.2rem 0 0.3rem;
-		font-size: 1.05rem;
-	}
-	.churn-heading p:not(.finance-kicker) {
 		margin: 0;
+		font-size: 1.03rem;
+		letter-spacing: -0.02em;
+	}
+	.churn-filters {
+		gap: 0.25rem;
+	}
+	.churn-filters button {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.52rem 0.63rem;
+		border: 0;
+		border-radius: 7px;
+		background: none;
+		color: var(--muted);
+		font-size: 0.76rem;
+		font-weight: 630;
+		cursor: pointer;
+	}
+	.churn-filters button:hover,
+	.churn-actions button:hover {
+		background: var(--paper-soft);
+		color: var(--accent-dark);
+	}
+	.churn-filters button[aria-pressed='true'] {
+		background: var(--accent-soft);
+		color: var(--accent-dark);
+	}
+	.churn-filters span {
+		font-variant-numeric: tabular-nums;
 		font-size: 0.72rem;
-		color: var(--muted);
-	}
-	.churn-counts {
-		display: flex;
-		gap: 1.2rem;
-		flex-shrink: 0;
-	}
-	.churn-counts span {
-		display: grid;
-		gap: 0.15rem;
-		color: var(--muted);
-		font-size: 0.62rem;
-	}
-	.churn-counts strong {
-		font-size: 1.3rem;
-		color: var(--ink);
 	}
 	.churn-row {
 		display: grid;
-		grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+		grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.65fr) 6.25rem;
 		align-items: center;
-		gap: 1rem;
-		padding: 0.9rem 1.2rem;
+		gap: 1.6rem;
+		padding: 1rem 1.3rem;
 		border-top: 1px solid var(--line);
-	}
-	.churn-row.ready {
-		background: color-mix(in srgb, var(--positive) 5.5%, transparent);
-	}
-	.churn-name,
-	.churn-state {
-		display: grid;
-		gap: 0.3rem;
-	}
-	.churn-name strong {
-		font-size: 0.76rem;
 		overflow-wrap: anywhere;
 	}
-	.churn-name span,
-	.churn-state small {
-		color: var(--muted);
-		font-size: 0.64rem;
-		line-height: 1.45;
+	.churn-row.has-checks {
+		align-items: start;
+		padding-block: 1.3rem;
 	}
-	.churn-provenance {
+	.churn-name {
+		display: grid;
+		grid-template-columns: 36px minmax(0, 1fr);
+		align-items: start;
+		gap: 0.8rem;
+	}
+	.churn-name img,
+	.monogram {
+		width: 36px;
+		height: 36px;
+		padding: 3px;
+		background: white;
+		border-radius: 9px;
+		object-fit: contain;
+		border: 1px solid var(--line);
+	}
+	.monogram {
+		display: grid;
+		place-items: center;
+		color: var(--muted);
+		background: var(--paper-soft);
+		font-size: 0.95rem;
+		font-weight: 700;
+	}
+	.churn-name h3 {
+		margin: 0;
+		font-size: 0.89rem;
+		letter-spacing: -0.012em;
+		line-height: 1.38;
+	}
+	.timing {
+		display: block;
+		color: var(--muted);
+		font-size: 0.74rem;
+		line-height: 1.55;
+		font-variant-numeric: tabular-nums;
+	}
+	.churn-name .timing {
+		margin-top: 0.28rem;
+	}
+	.timing b {
+		display: block;
 		color: var(--accent-dark);
-		font-size: 0.6rem;
-		line-height: 1.45;
+	}
+	.churn-state {
+		min-width: 0;
+	}
+	.next-action,
+	.short-detail {
+		margin: 0.32rem 0 0;
+		font-size: 0.78rem;
+		line-height: 1.55;
+		color: var(--muted);
+	}
+	.short-detail {
+		display: -webkit-box;
+		line-clamp: 2;
+		-webkit-line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+	.next-action {
+		color: var(--ink-soft);
+	}
+	.next-action strong {
+		color: var(--accent-dark);
+		margin-right: 0.4rem;
+	}
+	.churn-badge {
+		display: inline-block;
+		font-size: 0.71rem;
+		font-weight: 710;
+		line-height: 1.4;
+		border-radius: 5px;
+		padding: 0.21rem 0.5rem;
+		background: var(--paper-soft);
+		color: var(--muted);
+	}
+	.churn-badge[data-tone='waiting'] {
+		background: var(--accent-soft);
+		color: var(--accent-dark);
+	}
+	.churn-badge[data-tone='met'] {
+		background: var(--positive-soft);
+		color: var(--positive);
+	}
+	.churn-badge[data-tone='likely'] {
+		background: var(--blue-soft);
+		color: var(--blue);
+	}
+	.churn-badge[data-tone='blocked'] {
+		background: var(--red-soft);
+		color: var(--red);
+	}
+	.churn-badge[data-tone='unknown'] {
+		background: var(--amber-soft);
+		color: var(--amber);
+	}
+	.churn-actions {
+		justify-content: center;
+		gap: 0.72rem;
+	}
+	.churn-actions button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.9rem;
+		border: 1px solid var(--line-strong);
+		padding: 0.5rem 0.82rem;
+		border-radius: 7px;
+		color: var(--ink-soft);
+		background: var(--paper);
+		font-size: 0.78rem;
+		font-weight: 660;
+		cursor: pointer;
+	}
+	.churn-actions button span {
+		font-size: 1.18rem;
+		color: var(--accent-dark);
+		line-height: 1;
+	}
+	.terms-link {
+		color: var(--accent-dark);
+		font-size: 0.75rem;
+		text-underline-offset: 3px;
+		font-weight: 610;
+	}
+	.terms-link span {
+		display: inline-block;
+		text-decoration: none;
 	}
 	.churn-projection {
 		display: grid;
@@ -813,43 +1110,6 @@
 		font-size: 0.64rem;
 		line-height: 1.45;
 		color: var(--muted);
-	}
-	.churn-state > strong {
-		font-size: 0.85rem;
-	}
-	.churn-badge {
-		justify-self: start;
-		border-radius: 5px;
-		padding: 0.22rem 0.4rem;
-		font-size: 0.6rem;
-		font-weight: 740;
-		background: var(--paper-soft);
-		color: var(--muted);
-	}
-	.churn-badge[data-status='ready'] {
-		color: var(--positive);
-		background: color-mix(in srgb, var(--positive) 10%, transparent);
-	}
-	.churn-badge[data-status='waiting'] {
-		color: var(--accent-dark);
-		background: color-mix(in srgb, var(--accent) 8%, transparent);
-	}
-	.churn-badge[data-status='needs_info'] {
-		color: var(--amber);
-		background: var(--amber-soft);
-	}
-	.churn-row > button {
-		border: 1px solid var(--line);
-		padding: 0.5rem 0.65rem;
-		border-radius: 7px;
-		background: var(--paper);
-		color: var(--accent-dark);
-		font-size: 0.65rem;
-		font-weight: 700;
-		cursor: pointer;
-	}
-	.churn-row > button span {
-		margin-left: 0.5rem;
 	}
 	.churn-footnote {
 		margin: 0;
@@ -893,15 +1153,66 @@
 	}
 	.churn-detected {
 		display: grid;
-		gap: 1rem;
 		padding: 1.2rem 1.35rem;
 	}
-	.churn-detected-state {
-		display: grid;
-		gap: 0.45rem;
+	.churn-dialog {
+		overflow-wrap: anywhere;
 	}
-	.churn-detected-state > strong {
-		font-size: 1.15rem;
+	.churn-dialog .finance-dialog-header button {
+		flex-shrink: 0;
+	}
+	.churn-detected {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.75rem;
+	}
+	.churn-detected-state .timing b {
+		display: inline;
+		margin-left: 0.45rem;
+	}
+	.churn-detected .churn-detected-rule a {
+		display: inline-block;
+		margin-top: 0.45rem;
+	}
+	.confirm-history,
+	.saved-history {
+		border-top: 1px solid var(--line);
+		padding-top: 0.75rem;
+	}
+	.confirm-history summary,
+	.saved-history summary {
+		cursor: pointer;
+		color: var(--ink-soft);
+		font-size: 0.81rem;
+		font-weight: 650;
+		padding-block: 0.25rem;
+	}
+	.confirm-history summary {
+		color: var(--accent-dark);
+	}
+	.confirm-history .finance-form-grid {
+		margin-top: 0.8rem;
+	}
+	.confirm-history label.finance-field {
+		font-size: 0.75rem;
+		font-weight: 650;
+	}
+	.confirm-history .churn-check {
+		font-size: 0.79rem;
+		line-height: 1.45;
+		align-items: flex-start;
+	}
+	.confirm-history .churn-check input {
+		height: 16px;
+		width: 16px;
+		flex-shrink: 0;
+		margin: 0.1rem 0.2rem 0 0;
+	}
+	.edit-record {
+		margin: 0 1.35rem 1.1rem;
+	}
+	.evidence-notes {
+		white-space: pre-wrap;
+		padding: 0.7rem 0;
 	}
 	.churn-detected p,
 	.churn-form-intro,
@@ -914,12 +1225,6 @@
 	.churn-detected-rule h3 {
 		margin: 0 0 0.35rem;
 		font-size: 0.78rem;
-	}
-	.churn-detected-rule a {
-		display: inline-block;
-		margin-top: 0.45rem;
-		font-size: 0.7rem;
-		color: var(--accent-dark);
 	}
 	.churn-terms-checked {
 		display: block;
@@ -1072,23 +1377,65 @@
 	.churn-details .finance-field {
 		margin-top: 0.8rem;
 	}
-	@media (max-width: 620px) {
+	@media (max-width: 940px) {
+		.churn-row {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+			gap: 0.65rem 1.25rem;
+			align-items: start;
+		}
+		.churn-state {
+			grid-column: 2;
+			grid-row: 1/3;
+		}
+		.churn-actions {
+			grid-column: 1;
+			justify-content: start;
+			margin-left: 3rem;
+			align-self: start;
+		}
+	}
+	@media (max-width: 680px) {
 		.churn-heading {
 			align-items: start;
 			flex-direction: column;
+			padding: 0.95rem;
 		}
-		.churn-counts {
-			gap: 1.5rem;
+		.churn-filters {
+			gap: 0.22rem;
 		}
-		.churn-row {
-			grid-template-columns: minmax(0, 1fr) auto;
-			gap: 0.7rem;
+		.churn-filters button {
+			padding: 0.53rem 0.45rem;
+			font-size: 0.735rem;
 		}
-		.churn-name {
-			grid-column: 1 / -1;
+		.churn-row,
+		.churn-row.has-checks {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0.8rem;
+			padding: 1rem;
 		}
-		.churn-row > button {
-			font-size: 0.6rem;
+		.churn-state {
+			grid-column: 1;
+			grid-row: auto;
+		}
+		.churn-actions {
+			margin-left: 0;
+			gap: 1.2rem;
+		}
+		.churn-actions button {
+			min-height: 40px;
+		}
+		.churn-detected,
+		.churn-dialog .finance-form {
+			padding: 1rem;
+		}
+		.churn-dialog .finance-form-grid {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.churn-dialog .finance-field {
+			min-width: 0;
+		}
+		.churn-dialog .finance-form-actions {
+			flex-wrap: wrap;
 		}
 		.churn-condition {
 			grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) 16px;

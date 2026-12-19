@@ -257,6 +257,9 @@ export interface BonusChurn {
 	requiresClosed: boolean;
 	openedDate?: string | null;
 	closedDate: string | null;
+	couponEnrolledDate?: string | null;
+	noOpenAccountAsOf?: string | null;
+	noNegativeClosureAsOf?: string | null;
 	manualEligibleDate: string | null;
 	presetId: string | null;
 	sourceUrl: string | null;

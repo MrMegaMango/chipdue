@@ -1478,6 +1478,7 @@
 		{:else if view === 'churns'}
 			<BonusChurnPanel
 				{bonuses}
+				{bonusLogoUrl}
 				{accounts}
 				onedit={openEdit}
 				{cards}

@@ -151,17 +151,23 @@ function validCondition(condition: BonusChurnCondition | null | undefined): bool
 		condition &&
 		typeof condition === 'object' &&
 		Object.hasOwn(ANCHOR_LABELS, condition.anchor) &&
-		Number.isSafeInteger(condition.months) &&
-		condition.months >= 0 &&
-		condition.months <= 1_200 &&
-		Number.isSafeInteger(condition.days) &&
-		condition.days >= 0 &&
-		condition.days <= 36_500 &&
-		(condition.months > 0 || condition.days > 0)
+		validPeriod(condition.months, condition.days)
 	);
 }
 
-function conditionSummary(condition: BonusChurnCondition): string {
+function validPeriod(months: number, days: number): boolean {
+	return (
+		Number.isSafeInteger(months) &&
+		months >= 0 &&
+		months <= 1_200 &&
+		Number.isSafeInteger(days) &&
+		days >= 0 &&
+		days <= 36_500 &&
+		(months > 0 || days > 0)
+	);
+}
+
+export function conditionSummary(condition: BonusChurnCondition): string {
 	const duration = [
 		condition.months ? `${condition.months} month${condition.months === 1 ? '' : 's'}` : '',
 		condition.days ? `${condition.days} day${condition.days === 1 ? '' : 's'}` : ''
@@ -171,15 +177,21 @@ function conditionSummary(condition: BonusChurnCondition): string {
 	return `${duration || '0 days'} after ${ANCHOR_LABELS[condition.anchor]}`;
 }
 
-function addCooldown(date: Date, condition: BonusChurnCondition): string | null {
-	const targetMonth = date.getUTCMonth() + condition.months;
+export function bonusChurnDeadline(value: string, months: number, days: number): string | null {
+	const date = parseDate(value);
+	if (!date || !validPeriod(months, days)) return null;
+	return addCooldown(date, months, days);
+}
+
+function addCooldown(date: Date, months: number, days: number): string | null {
+	const targetMonth = date.getUTCMonth() + months;
 	const targetYear = date.getUTCFullYear() + Math.floor(targetMonth / 12);
 	if (targetYear > 9999) return null;
 	const result = new Date(0);
 	result.setUTCFullYear(targetYear, (targetMonth % 12) + 1, 0);
 	const lastDay = result.getUTCDate();
 	result.setUTCDate(Math.min(date.getUTCDate(), lastDay));
-	result.setUTCDate(result.getUTCDate() + condition.days);
+	result.setUTCDate(result.getUTCDate() + days);
 	if (!Number.isFinite(result.getTime()) || result.getUTCFullYear() > 9999) return null;
 	return result.toISOString().slice(0, 10);
 }
@@ -267,7 +279,7 @@ export function buildBonusChurnTracker(
 						: bonus.paidDate;
 			const date = actualDate(value, condition.anchor);
 			if (!date) continue;
-			const reviewDate = addCooldown(date, condition);
+			const reviewDate = addCooldown(date, condition.months, condition.days);
 			if (!reviewDate) missing.add('Choose a cooldown that ends before year 10000.');
 			else dates.push(reviewDate);
 		}

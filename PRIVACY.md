@@ -23,6 +23,7 @@ ChipDue stores only the fields required for the private financial workspace:
 - A user-selected account nickname, optional institution, account type, personal or business classification, lifecycle status, and optional last four characters
 - Optional account balance, brokerage cost basis or contributions, opening date, private notes, data source, and last-sync time
 - A user-selected bonus name, optional linked account and institution, reward value, lifecycle status, requirements checklist, opening date, requirement deadline, expected or actual payout dates, safe-to-close date, and private notes
+- Optional repeat-bonus rules, reminders, coupon enrollment and closure dates, and dated confirmations about account ownership and negative-balance closures. The browser can use saved notes to estimate event dates for supported personal checking offers. These estimates stay separate from saved dates.
 - Encrypted offer watch preferences for cards you star, hide or mark earned, stored separately from bonus records
 - A user-selected card nickname and optional issuer name
 - Optional last four digits

@@ -6,6 +6,7 @@ import type {
 	FinancialAccount,
 	FinancialAccountTransaction
 } from '#lib/types.ts';
+import { buildChurnReview } from './bonus-churn-checks';
 import { BONUS_CHURN_PRESETS } from './bonus-churn';
 import {
 	resolveAutomaticBonusChurn,
@@ -139,6 +140,62 @@ function rule(changes: Partial<BonusChurn> = {}): BonusChurn {
 	};
 }
 const today = '2026-09-13';
+
+describe('repeat bonus checklists', () => {
+	function review(churn: BonusChurn, day = today, record = bonus) {
+		const saved = { ...record, churn };
+		const row = { bonus: saved, result: resolveAutomaticBonusChurn(saved, activity(), day) };
+		return buildChurnReview(row, [account], day, [row]);
+	}
+
+	it('uses each actual anchor independently and picks the last outstanding date', () => {
+		const mixed = rule({
+			requiresClosed: true,
+			closedDate: '2026-09-01',
+			conditions: [
+				{ anchor: 'openedDate', months: 36, days: 0 },
+				{ anchor: 'paidDate', months: 24, days: 0 },
+				{ anchor: 'closedDate', months: 0, days: 90 }
+			]
+		});
+		const pending = review(mixed);
+		expect(pending).toMatchObject({
+			group: 'waiting',
+			status: 'Cooling down',
+			reviewDate: '2027-01-01',
+			days: 110
+		});
+		expect(pending.checks.map((c) => c.state)).toEqual(['blocked', 'met', 'blocked']);
+		expect(pending.checks[1].evidence).toContain('Posted activity');
+		expect(pending.action).toContain('Jan 1, 2027');
+		expect(review(mixed, '2027-01-01')).toMatchObject({ group: 'review', tone: 'met', days: null });
+	});
+
+	it('keeps missing closure evidence separate from projections and elapsed timers', () => {
+		const row = review(rule({ requiresClosed: true }), today, {
+			...bonus,
+			safeToCloseDate: '2026-10-15'
+		});
+		expect(row).toMatchObject({ group: 'missing', reviewDate: null });
+		expect(row.checks.map((c) => c.state)).toEqual(['met', 'unknown']);
+		expect(row.action).toContain('closure date');
+	});
+
+	it('does not count a reminder as a passed bank check or present restrictions as checks met', () => {
+		const manual = rule({ mode: 'manual', conditions: [], manualEligibleDate: today });
+		expect(review(manual)).toMatchObject({ group: 'review', tone: 'unknown', reminder: today });
+		expect(review(manual, '2026-09-12')).toMatchObject({
+			group: 'waiting',
+			status: 'Reminder set',
+			days: 1
+		});
+		expect(review({ ...manual, mode: 'restricted' })).toMatchObject({
+			group: 'other',
+			checks: [],
+			reviewDate: null
+		});
+	});
+});
 
 describe('automatic bonus churn resolution', () => {
 	it('starts tracking a saved offer and actual matching payout without churn setup', () => {
